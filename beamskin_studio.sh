@@ -100,7 +100,7 @@ check_candidate() {
     if [ -z "$FALLBACK_PYEXE" ]; then
         FALLBACK_PYEXE="$cand"
     fi
-    if "$cand" -c "import PySide6, PIL, requests, imageio" &> /dev/null; then
+    if "$cand" -c "import PySide6, PIL, requests, imageio, numpy" &> /dev/null; then
         PYEXE="$cand"
         return 0
     fi
@@ -206,6 +206,10 @@ if ! "$PYEXE" -c "import requests" &> /dev/null; then
     MISSING_DEPS+=("requests")
 fi
 
+if ! "$PYEXE" -c "import numpy" &> /dev/null; then
+    MISSING_DEPS+=("numpy")
+fi
+
 if [ ${#MISSING_DEPS[@]} -gt 0 ]; then
     echo "Missing dependencies: ${MISSING_DEPS[*]}"
     echo ""
@@ -222,7 +226,7 @@ if [ ${#MISSING_DEPS[@]} -gt 0 ]; then
         if [ -f "$SCRIPT_DIR/requirements.txt" ]; then
             "$PYEXE" -m pip install --user -r "$SCRIPT_DIR/requirements.txt"
         else
-            "$PYEXE" -m pip install --user PySide6 Pillow imageio requests
+            "$PYEXE" -m pip install --user PySide6 Pillow imageio requests numpy
         fi
 
         if [ $? -ne 0 ]; then

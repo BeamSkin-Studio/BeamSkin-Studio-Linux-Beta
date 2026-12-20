@@ -370,7 +370,7 @@ if [ -f "$SCRIPT_DIR/requirements.txt" ]; then
     echo "✓ Dependencies installed from requirements.txt"
 else
     echo "⚠ requirements.txt not found - falling back to hardcoded package list"
-    "$PYEXE" -m pip install --user "PySide6>=6.5.0" "Pillow>=10.0.0" "imageio>=2.28.0" "requests>=2.31.0"
+    "$PYEXE" -m pip install --user "PySide6>=6.5.0" "Pillow>=10.0.0" "imageio>=2.28.0" "requests>=2.31.0" "numpy>=1.24"
     if [ $? -ne 0 ]; then
         echo ""
         echo "ERROR: Failed to install dependencies!"
