@@ -52,27 +52,24 @@ if [ "$IS_ARCHIVE_MOUNT" -eq 1 ]; then
     echo "  3. Run ./install_linux.sh from there first"
     echo "  4. Then run ./beamskin_studio.sh"
     echo ""
-    read -p "Press Enter to exit..."
+    [ -t 0 ] && read -p "Press Enter to exit..."
     exit 1
 fi
 
 # -----------------------------------------------------------------------
 # Python discovery
 #
-# Mirrors the Windows .bat probing chain (py -3.13 ... py -3.9, then
-# plain "python"), but for Linux: checks PATH first for common interpreter
-# names/versions, then falls back to scanning typical install locations
-# on disk for systems where python3 isn't (or isn't fully) on PATH -
-# pyenv, deadsnakes/apt alt-installs, /opt/python*, manually built
-# interpreters, etc.
+# First the environment that install_linux.sh makes. Then, for packages
+# that were installed in another way, the interpreters on PATH and in
+# typical install locations - pyenv, deadsnakes/apt alt-installs,
+# /opt/python*, manually built ones, etc.
 # -----------------------------------------------------------------------
 
 PYEXE=""
+VENV_PY="${XDG_DATA_HOME:-$HOME/.local/share}/beamskin-studio-python/bin/python"
 
-# Candidate names to check on PATH, newest-preferred (matches the .bat order)
-PATH_CANDIDATES=(python3.13 python3.12 python3.11 python3.10 python3.9 python3 python)
+PATH_CANDIDATES=(python3.13 python3.12 python3.11 python3.14 python3 python3.10 python3.9 python)
 
-# Candidate directories to scan on disk when nothing usable is on PATH.
 # Globs are expanded below; nonexistent paths are simply skipped.
 DISK_GLOBS=(
     "/usr/bin/python3.*"
@@ -84,193 +81,81 @@ DISK_GLOBS=(
     "/snap/bin/python3*"
 )
 
-# Checks that a candidate is executable AND has our required deps.
-# If a bare interpreter exists but is missing deps, we still remember it
-# as a fallback so install.sh has something to install into.
-FALLBACK_PYEXE=""
-
-check_candidate() {
-    local cand="$1"
-    if ! command -v "$cand" &> /dev/null && [ ! -x "$cand" ]; then
-        return 1
-    fi
-    if ! "$cand" -c "import sys; exit(0 if sys.version_info>=(3,9) else 1)" &> /dev/null; then
-        return 1
-    fi
-    if [ -z "$FALLBACK_PYEXE" ]; then
-        FALLBACK_PYEXE="$cand"
-    fi
-    if "$cand" -c "import PySide6, PIL, requests, imageio, numpy" &> /dev/null; then
-        PYEXE="$cand"
-        return 0
-    fi
-    return 1
+# Is this a Python (3.9+) with all the packages? They are only looked up: importing them all
+# would take longer than the start of the app.
+has_packages() {
+    "$1" -c "
+import sys
+from importlib.util import find_spec
+sys.exit(0 if sys.version_info >= (3, 9) and all(map(find_spec, ('PySide6', 'PIL', 'requests', 'imageio', 'numpy'))) else 1)
+" &> /dev/null
 }
 
-echo "Detecting compatible Python installation..."
+if [ -x "$VENV_PY" ] && has_packages "$VENV_PY"; then
+    PYEXE="$VENV_PY"
+fi
 
-# 1) Try PATH first (fast path, covers the vast majority of systems)
-for cand in "${PATH_CANDIDATES[@]}"; do
-    if [ -z "$PYEXE" ] && command -v "$cand" &> /dev/null; then
-        check_candidate "$cand"
-    fi
-done
+if [ -z "$PYEXE" ]; then
+    echo "Detecting compatible Python installation..."
+    for cand in "${PATH_CANDIDATES[@]}"; do
+        if command -v "$cand" &> /dev/null && has_packages "$cand"; then
+            PYEXE="$(command -v "$cand")"
+            break
+        fi
+    done
+fi
 
-# 2) Not on PATH (or PATH version is missing deps) - scan common install
-#    locations on disk directly by absolute path.
 if [ -z "$PYEXE" ]; then
     shopt -s nullglob
     for pattern in "${DISK_GLOBS[@]}"; do
         for cand in $pattern; do
-            # Skip symlinks to already-checked names and non-executables
             [ -x "$cand" ] || continue
             # Skip *-config, *-gdb.py, idle3, etc. that also match the glob
             base="$(basename "$cand")"
             [[ "$base" =~ ^python3(\.[0-9]+)?$ ]] || continue
-            check_candidate "$cand"
-            [ -n "$PYEXE" ] && break
+            if has_packages "$cand"; then
+                PYEXE="$cand"
+                break 2
+            fi
         done
-        [ -n "$PYEXE" ] && break
     done
     shopt -u nullglob
 fi
 
-if [ -n "$PYEXE" ]; then
-    echo "✓ Using Python: $PYEXE ($("$PYEXE" --version 2>&1))"
+if [ -z "$PYEXE" ]; then
+    MESSAGE="BeamSkin Studio is not set up yet: no Python with all the required packages was found.
+
+Open a terminal in this folder and run:
+    bash install_linux.sh"
+    echo "$MESSAGE"
     echo ""
-else
-    # Nothing has all deps. Fall back to whatever interpreter we found
-    # (PATH or disk) so we can offer to install into it; otherwise bail.
-    if [ -z "$FALLBACK_PYEXE" ]; then
-        for cand in "${PATH_CANDIDATES[@]}"; do
-            if command -v "$cand" &> /dev/null; then
-                if "$cand" -c "import sys; exit(0 if sys.version_info>=(3,9) else 1)" &> /dev/null; then
-                    FALLBACK_PYEXE="$cand"
-                    break
-                fi
-            fi
-        done
-    fi
-
-    if [ -z "$FALLBACK_PYEXE" ]; then
-        shopt -s nullglob
-        for pattern in "${DISK_GLOBS[@]}"; do
-            for cand in $pattern; do
-                [ -x "$cand" ] || continue
-                base="$(basename "$cand")"
-                [[ "$base" =~ ^python3(\.[0-9]+)?$ ]] || continue
-                if "$cand" -c "import sys; exit(0 if sys.version_info>=(3,9) else 1)" &> /dev/null; then
-                    FALLBACK_PYEXE="$cand"
-                    break
-                fi
-            done
-            [ -n "$FALLBACK_PYEXE" ] && break
-        done
-        shopt -u nullglob
-    fi
-
-    if [ -z "$FALLBACK_PYEXE" ]; then
-        echo "ERROR: No Python 3.9+ installation could be found!"
-        echo ""
-        echo "Checked PATH for: ${PATH_CANDIDATES[*]}"
-        echo "Checked disk locations including pyenv, /opt, /usr/local, and snap installs."
-        echo ""
-        echo "Please install Python 3 using your package manager, or run ./install_linux.sh"
-        echo ""
-        read -p "Press Enter to exit..."
-        exit 1
-    fi
-
-    PYEXE="$FALLBACK_PYEXE"
-    echo "Found Python at: $PYEXE ($("$PYEXE" --version 2>&1)), but required packages are missing."
-    echo ""
-fi
-
-echo "Checking dependencies..."
-
-MISSING_DEPS=()
-
-if ! "$PYEXE" -c "import PySide6" &> /dev/null; then
-    MISSING_DEPS+=("PySide6")
-fi
-
-if ! "$PYEXE" -c "import PIL" &> /dev/null; then
-    MISSING_DEPS+=("Pillow")
-fi
-
-if ! "$PYEXE" -c "import imageio" &> /dev/null; then
-    MISSING_DEPS+=("imageio")
-fi
-
-if ! "$PYEXE" -c "import requests" &> /dev/null; then
-    MISSING_DEPS+=("requests")
-fi
-
-if ! "$PYEXE" -c "import numpy" &> /dev/null; then
-    MISSING_DEPS+=("numpy")
-fi
-
-if [ ${#MISSING_DEPS[@]} -gt 0 ]; then
-    echo "Missing dependencies: ${MISSING_DEPS[*]}"
-    echo ""
-    echo "This usually means BeamSkin Studio hasn't been fully set up yet."
-    echo "Recommended: run ./install_linux.sh instead, which handles this"
-    echo "along with Python, libGL, and other system-level requirements."
-    echo ""
-    echo "Would you like to quickly install just the missing packages now instead? (y/n)"
-    read -r response
-
-    if [[ "$response" =~ ^[Yy]$ ]]; then
-        echo ""
-        echo "Installing dependencies..."
-        if [ -f "$SCRIPT_DIR/requirements.txt" ]; then
-            "$PYEXE" -m pip install --user -r "$SCRIPT_DIR/requirements.txt"
-        else
-            "$PYEXE" -m pip install --user PySide6 Pillow imageio requests numpy
+    if [ -t 0 ]; then
+        read -p "Run the installation now? (y/n) " -r response
+        if [[ "$response" =~ ^[Yy]$ ]]; then
+            exec bash "$SCRIPT_DIR/install_linux.sh"
         fi
-
-        if [ $? -ne 0 ]; then
-            echo ""
-            echo "ERROR: Failed to install dependencies!"
-            echo "Please run ./install_linux.sh instead for a full setup."
-            echo ""
-            read -p "Press Enter to exit..."
-            exit 1
-        fi
-
-        echo ""
-        echo "Dependencies installed successfully!"
-    else
-        echo ""
-        echo "Cannot run without required dependencies."
-        echo "Please run: ./install_linux.sh"
-        echo ""
-        read -p "Press Enter to exit..."
-        exit 1
+    elif command -v zenity &> /dev/null; then       # (started from the file manager: no terminal to read in)
+        zenity --error --no-wrap --title "BeamSkin Studio" --text "$MESSAGE"
+    elif command -v kdialog &> /dev/null; then
+        kdialog --title "BeamSkin Studio" --error "$MESSAGE"
+    elif command -v notify-send &> /dev/null; then
+        notify-send "BeamSkin Studio" "$MESSAGE"
     fi
+    exit 1
 fi
 
-echo "All dependencies satisfied!"
-echo ""
-
-if ! ldconfig -p 2>/dev/null | grep -q "libGL.so.1"; then
-    echo "WARNING: libGL was not found!"
-    echo ""
-    echo "libGL is required for PySide6/Qt rendering. Please install it using your package manager:"
-    echo "  Ubuntu/Debian: sudo apt install libgl1"
-    echo "  Fedora: sudo dnf install mesa-libGL"
-    echo "  Arch: sudo pacman -S mesa"
-    echo ""
-    read -p "Press Enter to continue anyway (will likely fail)..."
-fi
-
+echo "✓ Using Python: $PYEXE ($("$PYEXE" --version 2>&1))"
 echo "Launching BeamSkin Studio..."
 echo ""
 
-"$PYEXE" main.py
+"$PYEXE" main.py "$@"
+STATUS=$?
 
-if [ $? -ne 0 ]; then
+if [ $STATUS -ne 0 ]; then
     echo ""
-    echo "BeamSkin Studio exited with an error."
-    read -p "Press Enter to exit..."
+    echo "BeamSkin Studio exited with an error (code $STATUS)."
+    echo "If it did not start at all, run  bash install_linux.sh  again: it checks the"
+    echo "system libraries and repairs what is missing."
+    [ -t 0 ] && read -p "Press Enter to exit..."
 fi
+exit $STATUS
