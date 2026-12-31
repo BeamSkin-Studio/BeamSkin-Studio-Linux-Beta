@@ -354,7 +354,7 @@ else
     # One package that does not exist for this system stops all of them: one by one then.
     echo ""
     echo "⚠ Not everything could be installed at once - trying the packages one by one..."
-    for package in "PySide6>=6.5.0" "Pillow>=10.0.0" "requests>=2.31.0" "numpy>=1.24" "imageio>=2.28.0" "deep-translator>=1.11.4"; do
+    for package in "PySide6>=6.9.0" "Pillow>=10.0.0" "requests>=2.31.0" "numpy>=1.24" "imageio>=2.28.0" "deep-translator>=1.11.4"; do
         if ! "$VENV_PY" -m pip install "$package"; then
             echo ""
             echo "ERROR: Failed to install $package!"
@@ -366,6 +366,12 @@ else
         "$VENV_PY" -m pip install "$package" \
             || echo "⚠ $package could not be installed. BeamSkin Studio runs without it (the 3D preview is simpler then)."
     done
+fi
+
+# PySide6's packages share a few files, and pip deletes them when it replaces an old version: they are put back.
+if [ ! -f "$("$VENV_PY" -c "from importlib.metadata import distribution as d; print(d('PySide6_Essentials').locate_file('PySide6/__init__.py'))")" ]; then
+    echo "Completing PySide6..."
+    "$VENV_PY" -c "import subprocess, sys; from importlib.metadata import version; sys.exit(subprocess.call([sys.executable, '-m', 'pip', 'install', '--quiet', '--force-reinstall', '--no-deps', 'PySide6_Essentials==' + version('PySide6_Essentials')]))"
 fi
 
 echo ""
