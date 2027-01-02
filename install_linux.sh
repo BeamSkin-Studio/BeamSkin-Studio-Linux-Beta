@@ -453,6 +453,11 @@ echo ""
 echo "To run BeamSkin Studio:"
 echo "  ./beamskin_studio.sh"
 echo ""
+if ! command -v wine &> /dev/null; then
+    echo "Optional: with Wine (or Proton from Steam) the Skin Maker can also run plugins made for"
+    echo "Paint.NET and Photoshop. Get it with your package manager: the package is called wine."
+    echo ""
+fi
 
 chmod +x "$SCRIPT_DIR/beamskin_studio.sh" 2> /dev/null
 
